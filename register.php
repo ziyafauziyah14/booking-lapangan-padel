@@ -7,6 +7,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $email = trim($_POST['email'] ?? '');
     $no_hp = trim($_POST['no_hp'] ?? '');
     $pass  = $_POST['password'] ?? '';
+    $tipe   = $_POST['tipe'] ?? 'user';
+    $role   = ($tipe === 'mitra') ? 'mitra' : 'user';
+    $status = ($role === 'mitra') ? 'pending' : 'aktif';
 
     if ($nama === '' || $email === '' || $pass === '') {
         $error = 'Nama, email, dan password wajib diisi.';
@@ -21,10 +24,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $error = 'Email sudah terdaftar.';
         } else {
             $ins = $pdo->prepare(
-                'INSERT INTO users (nama, email, no_hp, password_hash, role)
-                 VALUES (?, ?, ?, ?, "user")'
+            'INSERT INTO users (nama, email, no_hp, password_hash, role, status)
+            VALUES (?, ?, ?, ?, ?, ?)'
             );
-            $ins->execute([$nama, $email, $no_hp, password_hash($pass, PASSWORD_DEFAULT)]);
+            
+            $ins->execute([$nama, $email, $no_hp, password_hash($pass, PASSWORD_DEFAULT), $role, $status]);
             header('Location: login.php?daftar=sukses');
             exit;
         }
@@ -66,6 +70,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
       <div class="form-group">
         <label>Password</label>
         <input type="password" name="password" placeholder="Minimal 6 karakter" required>
+      </div>
+      <div class="form-group">
+        <label>Daftar sebagai</label>
+        <select name="tipe">
+          <option value="user">Pemain (user)</option>
+          <option value="mitra">Mitra (pemilik lapangan)</option>
+        </select>
       </div>
       <button type="submit" class="btn">Daftar</button>
     </form>

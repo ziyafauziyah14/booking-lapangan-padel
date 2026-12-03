@@ -17,7 +17,9 @@ try {
 function e($s) { return htmlspecialchars($s, ENT_QUOTES, 'UTF-8'); }
 
 function halaman_role($role) {
-    return $role === 'admin' ? 'admin.php' : 'booking.php';
+    if ($role === 'admin') return 'admin.php';
+    if ($role === 'mitra') return 'mitra.php';
+    return 'booking.php';
 }
 
 function wajib_login() {

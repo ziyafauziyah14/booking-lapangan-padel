@@ -16,16 +16,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $u = $q->fetch();
 
     if ($u && password_verify($pass, $u['password_hash'])) {
-        session_regenerate_id(true);
-        $_SESSION['user'] = [
+      if ($u['status'] === 'pending') {
+        $error = 'Akun mitra kamu menunggu persetujuan admin.';
+        } else {
+          session_regenerate_id(true);
+          $_SESSION['user'] = [
             'id'   => $u['id'],
             'nama' => $u['nama'],
             'role' => $u['role'],
-        ];
-        header('Location: ' . halaman_role($u['role']));
-        exit;
+          ];
+          header('Location: ' . halaman_role($u['role']));
+          exit;
     }
+} else {
     $error = 'Email atau password salah.';
+}
 }
 ?>
 <!DOCTYPE html>
