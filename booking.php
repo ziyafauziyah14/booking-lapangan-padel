@@ -1,6 +1,6 @@
 <?php
 require 'includes/init.php';
-wajib_login();
+wajib_role('user');
 
 $user = $_SESSION['user'];
 $error = '';

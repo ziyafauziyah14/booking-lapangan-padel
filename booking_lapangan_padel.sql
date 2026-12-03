@@ -3,7 +3,7 @@
 -- https://www.phpmyadmin.net/
 --
 -- Host: 127.0.0.1
--- Waktu pembuatan: 17 Nov 2026 pada 16.10
+-- Waktu pembuatan: 03 Des 2026 pada 13.51
 -- Versi server: 10.11.16-MariaDB
 -- Versi PHP: 8.5.12
 
@@ -20,8 +20,6 @@ SET time_zone = "+00:00";
 --
 -- Basis data: `booking_lapangan_padel`
 --
-CREATE DATABASE IF NOT EXISTS `booking_lapangan_padel` DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci;
-USE `booking_lapangan_padel`;
 
 -- --------------------------------------------------------
 
@@ -29,7 +27,6 @@ USE `booking_lapangan_padel`;
 -- Struktur dari tabel `bookings`
 --
 
-DROP TABLE IF EXISTS `bookings`;
 CREATE TABLE `bookings` (
   `id` int(11) NOT NULL,
   `kode_booking` varchar(30) NOT NULL,
@@ -53,22 +50,22 @@ CREATE TABLE `bookings` (
 -- Struktur dari tabel `courts`
 --
 
-DROP TABLE IF EXISTS `courts`;
 CREATE TABLE `courts` (
   `id` int(11) NOT NULL,
   `nama` varchar(50) NOT NULL,
   `tipe` enum('indoor','outdoor') DEFAULT 'indoor',
-  `status` enum('aktif','nonaktif') DEFAULT 'aktif'
+  `status` enum('aktif','nonaktif') DEFAULT 'aktif',
+  `mitra_id` int(11) DEFAULT NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 
 --
 -- Dumping data untuk tabel `courts`
 --
 
-INSERT INTO `courts` (`id`, `nama`, `tipe`, `status`) VALUES
-(1, 'Lapangan 1', 'indoor', 'aktif'),
-(2, 'Lapangan 2', 'indoor', 'aktif'),
-(3, 'Lapangan 3', 'outdoor', 'aktif');
+INSERT INTO `courts` (`id`, `nama`, `tipe`, `status`, `mitra_id`) VALUES
+(1, 'Lapangan 1', 'indoor', 'aktif', NULL),
+(2, 'Lapangan 2', 'indoor', 'aktif', NULL),
+(3, 'Lapangan 3', 'outdoor', 'aktif', NULL);
 
 -- --------------------------------------------------------
 
@@ -76,7 +73,6 @@ INSERT INTO `courts` (`id`, `nama`, `tipe`, `status`) VALUES
 -- Struktur dari tabel `payments`
 --
 
-DROP TABLE IF EXISTS `payments`;
 CREATE TABLE `payments` (
   `id` int(11) NOT NULL,
   `booking_id` int(11) NOT NULL,
@@ -93,7 +89,6 @@ CREATE TABLE `payments` (
 -- Struktur dari tabel `pricing_rules`
 --
 
-DROP TABLE IF EXISTS `pricing_rules`;
 CREATE TABLE `pricing_rules` (
   `id` int(11) NOT NULL,
   `tipe_hari` enum('weekday','weekend') NOT NULL,
@@ -117,16 +112,24 @@ INSERT INTO `pricing_rules` (`id`, `tipe_hari`, `jam_mulai`, `jam_selesai`, `har
 -- Struktur dari tabel `users`
 --
 
-DROP TABLE IF EXISTS `users`;
 CREATE TABLE `users` (
   `id` int(11) NOT NULL,
   `nama` varchar(100) NOT NULL,
   `email` varchar(100) NOT NULL,
   `no_hp` varchar(20) DEFAULT NULL,
   `password_hash` varchar(255) NOT NULL,
-  `role` enum('user','admin') NOT NULL DEFAULT 'user',
-  `created_at` datetime DEFAULT current_timestamp()
+  `role` enum('user','mitra','admin') NOT NULL DEFAULT 'user',
+  `created_at` datetime DEFAULT current_timestamp(),
+  `status` enum('aktif','pending') NOT NULL DEFAULT 'aktif'
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+
+--
+-- Dumping data untuk tabel `users`
+--
+
+INSERT INTO `users` (`id`, `nama`, `email`, `no_hp`, `password_hash`, `role`, `created_at`, `status`) VALUES
+(1, 'ziya', 'ziyaa@gmail.com', '085607646835', '$2y$12$gYOgBmvIi.MDbQwGP1b88./DNZSyqpEf6fbwrepnU2EARJSz7PYYW', 'admin', '2026-11-18 11:15:23', 'aktif'),
+(2, 'zee', 'zeeya@gmail.com', '081234567890', '$2y$12$dHbQiq0eH50uvdd3tnkh3uo6/AjovK5XwMeSB6I4JziaA3lT4axUC', 'user', '2026-11-18 13:03:10', 'aktif');
 
 --
 -- Indeks untuk tabel yang dibuang
@@ -145,7 +148,8 @@ ALTER TABLE `bookings`
 -- Indeks untuk tabel `courts`
 --
 ALTER TABLE `courts`
-  ADD PRIMARY KEY (`id`);
+  ADD PRIMARY KEY (`id`),
+  ADD KEY `mitra_id` (`mitra_id`);
 
 --
 -- Indeks untuk tabel `payments`
@@ -199,7 +203,7 @@ ALTER TABLE `pricing_rules`
 -- AUTO_INCREMENT untuk tabel `users`
 --
 ALTER TABLE `users`
-  MODIFY `id` int(11) NOT NULL AUTO_INCREMENT;
+  MODIFY `id` int(11) NOT NULL AUTO_INCREMENT, AUTO_INCREMENT=3;
 
 --
 -- Ketidakleluasaan untuk tabel pelimpahan (Dumped Tables)
@@ -211,6 +215,12 @@ ALTER TABLE `users`
 ALTER TABLE `bookings`
   ADD CONSTRAINT `bookings_ibfk_1` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`),
   ADD CONSTRAINT `bookings_ibfk_2` FOREIGN KEY (`court_id`) REFERENCES `courts` (`id`);
+
+--
+-- Ketidakleluasaan untuk tabel `courts`
+--
+ALTER TABLE `courts`
+  ADD CONSTRAINT `courts_ibfk_1` FOREIGN KEY (`mitra_id`) REFERENCES `users` (`id`);
 
 --
 -- Ketidakleluasaan untuk tabel `payments`
