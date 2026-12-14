@@ -1,10 +1,28 @@
 <?php
 require 'includes/init.php';
+
 wajib_role('user');
 
 $user = $_SESSION['user'];
 $error = '';
 $sukses = '';
+
+// Ambil pesan sukses dari proses booking.
+if (!empty($_SESSION['flash_success'])) {
+    $sukses = $_SESSION['flash_success'];
+    unset($_SESSION['flash_success']);
+}
+
+// Ambil ID booking dari URL untuk memilih booking otomatis.
+$booking_terpilih = filter_var(
+    $_GET['booking_id'] ?? 0,
+    FILTER_VALIDATE_INT
+);
+
+if ($booking_terpilih === false || $booking_terpilih < 1) {
+    $booking_terpilih = 0;
+}
+
 $metode_pembayaran = [
     'transfer_bank' => 'Transfer Bank',
     'e_wallet' => 'E-Wallet',
@@ -19,21 +37,34 @@ $csrf_token = $_SESSION['csrf_token'];
  * Mengubah booking yang melewati batas pembayaran menjadi expired.
  * Fungsi ini hanya memproses booking milik user yang sedang login.
  */
-function proses_kedaluwarsa_pembayaran(PDO $pdo, int $user_id): int
+function proses_kedaluwarsa_pembayaran(PDO $pdo, int $user_id, ?int $booking_id = null): int
 {
+    if ($booking_id !== null && $booking_id < 1) {
+        return 0;
+    }
+
     $pdo->beginTransaction();
 
     try {
-        $q = $pdo->prepare("
+        $sql = "
             SELECT id
             FROM bookings
             WHERE user_id = ?
               AND status = 'pending'
               AND expired_at IS NOT NULL
               AND expired_at <= NOW()
-            FOR UPDATE
-        ");
-        $q->execute([$user_id]);
+        ";
+        $params = [$user_id];
+
+        if ($booking_id !== null) {
+            $sql .= " AND id = ?";
+            $params[] = $booking_id;
+        }
+
+        // Selalu kunci booking lebih dahulu agar urutan lock konsisten dengan admin.
+        $sql .= " ORDER BY id FOR UPDATE";
+        $q = $pdo->prepare($sql);
+        $q->execute($params);
         $booking_ids = $q->fetchAll(PDO::FETCH_COLUMN);
 
         if (!$booking_ids) {
@@ -94,12 +125,31 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $aksi = $_POST['aksi'] ?? 'buat_pembayaran';
 
         if ($aksi === 'kedaluwarsa') {
-            // Timer mengirim form ini saat waktu pembayaran mencapai nol.
-            proses_kedaluwarsa_pembayaran($pdo, (int) $user['id']);
-            $sukses = 'Waktu pembayaran telah berakhir. Booking yang belum dibayar tidak lagi aktif.';
+            // Timer hanya meminta server memeriksa satu booking milik user ini.
+            $booking_input = $_POST['booking_id'] ?? '';
+            $booking_id = filter_var($booking_input, FILTER_VALIDATE_INT);
+
+            if ($booking_id === false || $booking_id < 1) {
+                $error = 'Data booking untuk pemeriksaan kedaluwarsa tidak valid.';
+            } else {
+                proses_kedaluwarsa_pembayaran($pdo, (int) $user['id'], (int) $booking_id);
+
+                $q = $pdo->prepare("SELECT status FROM bookings WHERE id = ? AND user_id = ? LIMIT 1");
+                $q->execute([$booking_id, $user['id']]);
+                $status_booking = $q->fetchColumn();
+
+                if ($status_booking === 'expired') {
+                    $sukses = 'Waktu pembayaran telah berakhir. Booking yang belum dibayar tidak lagi aktif.';
+                } elseif ($status_booking === 'pending') {
+                    $error = 'Server belum mengonfirmasi kedaluwarsa. Muat ulang halaman untuk menyinkronkan waktu pembayaran.';
+                } else {
+                    $error = 'Booking tidak ditemukan atau sudah diproses.';
+                }
+            }
         } else {
             $booking_input = $_POST['booking_id'] ?? '';
-            $booking_id = is_scalar($booking_input) ? (int) $booking_input : 0;
+            $booking_id = filter_var($booking_input, FILTER_VALIDATE_INT);
+            $booking_id = ($booking_id !== false && $booking_id > 0) ? (int) $booking_id : 0;
             $metode = $_POST['metode'] ?? '';
 
             if ($booking_id < 1 || !is_string($metode) || !isset($metode_pembayaran[$metode])) {
@@ -141,42 +191,59 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             $pdo->rollBack();
                             $error = 'Pembayaran untuk booking ini sudah dikirim atau berhasil.';
                         } else {
-                            // Countdown dimulai saat permintaan pembayaran pertama dibuat.
-                            if ($booking['expired_at'] === null) {
-                                $q = $pdo->prepare("
-                                    UPDATE bookings
-                                    SET expired_at = DATE_ADD(NOW(), INTERVAL 15 MINUTE)
-                                    WHERE id = ? AND expired_at IS NULL
-                                ");
-                                $q->execute([$booking_id]);
-                            }
-
+                            // Gunakan batas waktu dari modul booking; jika belum ada, mulai 15 menit saat permintaan pertama dibuat.
+                            // COALESCE menjaga batas waktu yang sudah ditetapkan oleh modul booking.
                             $q = $pdo->prepare("
-                                INSERT INTO payments (booking_id, jumlah, metode, status)
-                                VALUES (?, ?, ?, 'pending')
+                                UPDATE bookings
+                                SET expired_at = COALESCE(expired_at, DATE_ADD(NOW(), INTERVAL 15 MINUTE))
+                                WHERE id = ? AND user_id = ? AND status = 'pending'
                             ");
-                            $q->execute([
-                                $booking['id'],
-                                $booking['total_harga'],
-                                $metode_pembayaran[$metode],
-                            ]);
+                            $q->execute([$booking_id, $user['id']]);
 
-                            $pdo->commit();
-                            $sukses = 'Permintaan pembayaran berhasil dibuat. Selesaikan pembayaran sebelum waktu habis dan tunggu verifikasi admin.';
+                            // Periksa kembali batas waktu tepat sebelum membuat transaksi pembayaran.
+                            $q = $pdo->prepare("
+                                SELECT (expired_at IS NOT NULL AND expired_at <= NOW()) AS sudah_kedaluwarsa
+                                FROM bookings
+                                WHERE id = ? AND user_id = ? AND status = 'pending'
+                                FOR UPDATE
+                            ");
+                            $q->execute([$booking_id, $user['id']]);
+                            $waktu_habis = $q->fetchColumn();
+
+                            if ((int) $waktu_habis === 1) {
+                                $q = $pdo->prepare("UPDATE bookings SET status = 'expired' WHERE id = ? AND status = 'pending'");
+                                $q->execute([$booking_id]);
+                                $pdo->commit();
+                                $error = 'Waktu booking sudah habis. Silakan buat booking baru.';
+                            } else {
+                                $q = $pdo->prepare("
+                                    INSERT INTO payments (booking_id, jumlah, metode, status)
+                                    VALUES (?, ?, ?, 'pending')
+                                ");
+                                $q->execute([
+                                    $booking['id'],
+                                    $booking['total_harga'],
+                                    $metode_pembayaran[$metode],
+                                ]);
+
+                                $pdo->commit();
+                                $sukses = 'Permintaan pembayaran berhasil dibuat. Selesaikan pembayaran sebelum waktu habis dan tunggu verifikasi admin.';
+                            }
                         }
                     }
                 } catch (Throwable $e) {
                     if ($pdo->inTransaction()) {
                         $pdo->rollBack();
                     }
-                    throw $e;
+                    error_log('Gagal memproses pembayaran booking: ' . $e->getMessage());
+                    $error = 'Pembayaran belum dapat diproses. Silakan muat ulang halaman dan coba kembali.';
                 }
             }
         }
     }
 }
 
-// Booking yg suda memiliki pembayaran pending akan menampilkan countdown.
+// Booking yang sudah memiliki pembayaran pending akan menampilkan countdown.
 $q = $pdo->prepare("
     SELECT
         bookings.id,
@@ -186,7 +253,7 @@ $q = $pdo->prepare("
         bookings.jam_selesai,
         bookings.total_harga,
         bookings.expired_at,
-        UNIX_TIMESTAMP(bookings.expired_at) AS expired_at_timestamp,
+        GREATEST(CEIL(TIMESTAMPDIFF(MICROSECOND, NOW(3), bookings.expired_at) / 1000000), 0) AS sisa_detik,
         payments.id AS payment_id,
         payments.metode
     FROM bookings
@@ -207,7 +274,7 @@ $q = $pdo->prepare("
 $q->execute([$user['id']]);
 $pembayaran_aktif = $q->fetchAll();
 
-// Booking yg belom memiliki pembayaran aktif dpt diproses.
+// Booking yang belum memiliki pembayaran aktif dapat diproses.
 $q = $pdo->prepare("
     SELECT
         id,
@@ -231,7 +298,7 @@ $q = $pdo->prepare("
 $q->execute([$user['id']]);
 $booking_belum_dibayar = $q->fetchAll();
 
-// Riwayat menampilkan status pembayaran terakhir untuk tiap booking.
+// Riwayat menampilkan status pembayaran terakhir untuk setiap booking.
 $q = $pdo->prepare("
     SELECT
         bookings.kode_booking,
@@ -282,7 +349,7 @@ $riwayat = $q->fetchAll();
 <div class="container">
   <div class="card">
     <h2>Pembayaran Booking</h2>
-    <p>Pilih booking yang belum dibayar dan metode pembayaran. Setelah permintaan pembayaran dibuat, waktu pembayaran adalah 15 menit dan pembayaran menunggu verifikasi admin.</p>
+    <p>Pilih booking yang belum dibayar dan metode pembayaran. Batas waktu pembayaran adalah 15 menit sesuai waktu kedaluwarsa booking. Setelah permintaan dikirim, pembayaran menunggu verifikasi admin.</p>
 
     <?php if ($error): ?>
       <div class="alert alert-error"><?= e($error) ?></div>
@@ -301,7 +368,8 @@ $riwayat = $q->fetchAll();
           <select id="booking_id" name="booking_id" required>
             <option value="">-- Pilih Booking --</option>
             <?php foreach ($booking_belum_dibayar as $booking): ?>
-              <option value="<?= e($booking['id']) ?>">
+              <option value="<?= e($booking['id']) ?>"
+    <?= $booking_terpilih === (int) $booking['id'] ? 'selected' : '' ?> >
                 <?= e($booking['kode_booking']) ?> -
                 <?= e($booking['tanggal']) ?> -
                 <?= e(substr($booking['jam_mulai'], 0, 5)) ?>–<?= e(substr($booking['jam_selesai'], 0, 5)) ?> -
@@ -339,7 +407,7 @@ $riwayat = $q->fetchAll();
             <?= e($item['tanggal']) ?> · <?= e(substr($item['jam_mulai'], 0, 5)) ?>–<?= e(substr($item['jam_selesai'], 0, 5)) ?> ·
             <?= e($item['metode']) ?> · Rp<?= e(number_format((int) $item['total_harga'], 0, ',', '.')) ?>
           </p>
-          <div class="countdown" data-countdown="<?= e($item['expired_at_timestamp']) ?>">15:00</div>
+          <div class="countdown" data-countdown="<?= e($item['sisa_detik']) ?>" data-expire-form="form-expire-<?= e($item['id']) ?>">15:00</div>
           <span class="payment-info">Sisa waktu pembayaran</span>
           <form method="post" id="form-expire-<?= e($item['id']) ?>" class="payment-actions">
             <input type="hidden" name="csrf_token" value="<?= e($csrf_token) ?>">
@@ -399,12 +467,22 @@ $riwayat = $q->fetchAll();
   const timers = document.querySelectorAll('[data-countdown]');
 
   timers.forEach(function (timer) {
-    const expiryTimestamp = Number(timer.dataset.countdown) * 1000;
-    const form = timer.parentElement.querySelector('form');
+    const remainingSeconds = Number(timer.dataset.countdown);
+    const startedAt = performance.now();
+    const form = document.getElementById(timer.dataset.expireForm || '');
     let sudahDikirim = false;
+    let intervalId = null;
+
+    if (!Number.isFinite(remainingSeconds) || remainingSeconds < 0) {
+      timer.textContent = '--:--';
+      timer.classList.add('countdown-habis');
+      return;
+    }
 
     function updateCountdown() {
-      const sisa = Math.max(0, Math.floor((expiryTimestamp - Date.now()) / 1000));
+      // Gunakan waktu monotonic browser, bukan jam perangkat yang bisa tidak akurat.
+      const elapsed = Math.floor((performance.now() - startedAt) / 1000);
+      const sisa = Math.max(0, remainingSeconds - elapsed);
       const menit = String(Math.floor(sisa / 60)).padStart(2, '0');
       const detik = String(sisa % 60).padStart(2, '0');
       timer.textContent = menit + ':' + detik;
@@ -413,14 +491,26 @@ $riwayat = $q->fetchAll();
         timer.classList.add('countdown-habis');
       }
 
-      if (sisa <= 0 && !sudahDikirim) {
+      // Beri jeda 2 detik setelah angka nol agar request tidak mendahului jam server.
+      if (elapsed >= remainingSeconds + 2 && !sudahDikirim) {
         sudahDikirim = true;
-        if (form) form.submit();
+        if (intervalId !== null) window.clearInterval(intervalId);
+
+        // Server tetap menjadi sumber kebenaran untuk status expired.
+        if (form) {
+          if (typeof form.requestSubmit === 'function') {
+            form.requestSubmit();
+          } else {
+            form.submit();
+          }
+        }
       }
     }
 
     updateCountdown();
-    window.setInterval(updateCountdown, 1000);
+    if (!sudahDikirim) {
+      intervalId = window.setInterval(updateCountdown, 1000);
+    }
   });
 })();
 </script>
