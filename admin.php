@@ -23,6 +23,7 @@ function proses_kedaluwarsa_admin(PDO $pdo): void
             WHERE status = 'pending'
               AND expired_at IS NOT NULL
               AND expired_at <= NOW()
+            ORDER BY id
             FOR UPDATE
         ");
         $booking_ids = $q->fetchAll(PDO::FETCH_COLUMN);
@@ -67,9 +68,8 @@ $pdo->exec("
       AND payments.status = 'pending'
 ");
 
-// Bersihkan transaksi yang sudah kedaluwarsa sebelum admin melihat daftar pembayaran.
-proses_kedaluwarsa_admin($pdo);
-
+// Request POST diproses lebih dahulu agar tindakan Admin tidak didahului
+// oleh proses kedaluwarsa otomatis pada halaman yang sudah lama terbuka.
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $token_input = $_POST['csrf_token'] ?? '';
 
@@ -83,82 +83,146 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if ($aksi === 'verifikasi_pembayaran') {
         $payment_id_input = $_POST['payment_id'] ?? '';
-        $payment_id = is_scalar($payment_id_input) ? (int) $payment_id_input : 0;
+        $payment_id = filter_var($payment_id_input, FILTER_VALIDATE_INT);
         $keputusan = $_POST['keputusan'] ?? '';
 
-        if ($payment_id < 1 || !in_array($keputusan, ['success', 'failed'], true)) {
+        if ($payment_id === false || $payment_id < 1 || !in_array($keputusan, ['success', 'failed'], true)) {
             $_SESSION['flash_admin'] = ['tipe' => 'error', 'teks' => 'Data verifikasi pembayaran tidak valid.'];
         } else {
             $pdo->beginTransaction();
 
             try {
-                $q = $pdo->prepare("
-                    SELECT
-                        payments.id AS payment_id,
-                        payments.status AS status_pembayaran,
-                        bookings.id AS booking_id,
-                        bookings.status AS status_booking,
-                        bookings.expired_at,
-                        (bookings.expired_at IS NOT NULL AND bookings.expired_at <= NOW()) AS sudah_kedaluwarsa
-                    FROM payments
-                    JOIN bookings ON bookings.id = payments.booking_id
-                    WHERE payments.id = ?
-                    FOR UPDATE
-                ");
+                // Ambil relasi tanpa lock terlebih dahulu; booking_id tidak berubah.
+                $q = $pdo->prepare("SELECT booking_id FROM payments WHERE id = ? LIMIT 1");
                 $q->execute([$payment_id]);
-                $payment = $q->fetch();
+                $booking_id = $q->fetchColumn();
 
-                if (!$payment) {
+                if (!$booking_id) {
                     $pdo->rollBack();
                     $_SESSION['flash_admin'] = ['tipe' => 'error', 'teks' => 'Data pembayaran tidak ditemukan.'];
-                } elseif ($payment['status_pembayaran'] !== 'pending' || $payment['status_booking'] !== 'pending') {
-                    $pdo->rollBack();
-                    $_SESSION['flash_admin'] = ['tipe' => 'error', 'teks' => 'Pembayaran ini sudah diproses atau booking tidak lagi aktif.'];
-                } elseif ((int) $payment['sudah_kedaluwarsa'] === 1) {
-                    $q = $pdo->prepare("UPDATE payments SET status = 'failed' WHERE id = ? AND status = 'pending'");
-                    $q->execute([$payment_id]);
-                    $q = $pdo->prepare("UPDATE bookings SET status = 'expired' WHERE id = ? AND status = 'pending'");
-                    $q->execute([$payment['booking_id']]);
-                    $pdo->commit();
-                    $_SESSION['flash_admin'] = ['tipe' => 'error', 'teks' => 'Waktu pembayaran sudah habis. Booking otomatis menjadi expired.'];
-                } elseif ($keputusan === 'success') {
-                    $q = $pdo->prepare("
-                        UPDATE payments
-                        SET status = 'success', paid_at = NOW()
-                        WHERE id = ? AND status = 'pending'
-                    ");
-                    $q->execute([$payment_id]);
-
-                    $q = $pdo->prepare("
-                        UPDATE bookings
-                        SET status = 'paid'
-                        WHERE id = ? AND status = 'pending'
-                    ");
-                    $q->execute([$payment['booking_id']]);
-
-                    $pdo->commit();
-                    $_SESSION['flash_admin'] = ['tipe' => 'sukses', 'teks' => 'Pembayaran berhasil diverifikasi. Status booking berubah menjadi paid.'];
                 } else {
+                    // Kunci booking lebih dahulu, konsisten dengan proses pembayaran dan expiry.
                     $q = $pdo->prepare("
-                        UPDATE payments
-                        SET status = 'failed'
-                        WHERE id = ? AND status = 'pending'
+                        SELECT id, status, expired_at, total_harga,
+                               (expired_at IS NOT NULL AND expired_at <= NOW()) AS sudah_kedaluwarsa
+                        FROM bookings
+                        WHERE id = ?
+                        FOR UPDATE
                     ");
-                    $q->execute([$payment_id]);
+                    $q->execute([$booking_id]);
+                    $booking = $q->fetch();
 
-                    $pdo->commit();
-                    $_SESSION['flash_admin'] = ['tipe' => 'sukses', 'teks' => 'Pembayaran ditolak. User dapat mengirim ulang pembayaran selama waktu booking masih tersedia.'];
+                    $q = $pdo->prepare("
+                        SELECT id, status, jumlah
+                        FROM payments
+                        WHERE id = ? AND booking_id = ?
+                        FOR UPDATE
+                    ");
+                    $q->execute([$payment_id, $booking_id]);
+                    $payment = $q->fetch();
+
+                    if (!$booking || !$payment) {
+                        $pdo->rollBack();
+                        $_SESSION['flash_admin'] = ['tipe' => 'error', 'teks' => 'Data booking atau pembayaran tidak ditemukan.'];
+                    } elseif ($payment['status'] !== 'pending' || $booking['status'] !== 'pending') {
+                        $pdo->rollBack();
+                        $_SESSION['flash_admin'] = ['tipe' => 'error', 'teks' => 'Pembayaran ini sudah diproses atau booking tidak lagi aktif.'];
+                    } elseif ((int) $booking['sudah_kedaluwarsa'] === 1) {
+                        $q = $pdo->prepare("
+                            UPDATE payments
+                            SET status = 'failed'
+                            WHERE booking_id = ? AND status = 'pending'
+                        ");
+                        $q->execute([$booking_id]);
+                        $q = $pdo->prepare("
+                            UPDATE bookings
+                            SET status = 'expired'
+                            WHERE id = ? AND status = 'pending'
+                        ");
+                        $q->execute([$booking_id]);
+                        $pdo->commit();
+                        $_SESSION['flash_admin'] = ['tipe' => 'error', 'teks' => 'Waktu pembayaran sudah habis. Booking otomatis menjadi expired.'];
+                    } elseif ($keputusan === 'success' && (int) $payment['jumlah'] !== (int) $booking['total_harga']) {
+                        $pdo->rollBack();
+                        $_SESSION['flash_admin'] = ['tipe' => 'error', 'teks' => 'Jumlah pembayaran tidak sesuai dengan total booking. Verifikasi dibatalkan.'];
+                    } elseif ($keputusan === 'success') {
+                        $q = $pdo->prepare("
+                            UPDATE payments
+                            SET status = 'success', paid_at = NOW()
+                            WHERE id = ? AND booking_id = ? AND status = 'pending'
+                        ");
+                        $q->execute([$payment_id, $booking_id]);
+
+                        if ($q->rowCount() !== 1) {
+                            throw new RuntimeException('Status pembayaran berubah sebelum verifikasi selesai.');
+                        }
+
+                        // Jika ada data pending ganda dari transaksi lama, tutup percobaan lainnya.
+                        $q = $pdo->prepare("
+                            UPDATE payments
+                            SET status = 'failed'
+                            WHERE booking_id = ? AND id <> ? AND status = 'pending'
+                        ");
+                        $q->execute([$booking_id, $payment_id]);
+
+                        $q = $pdo->prepare("
+                            UPDATE bookings
+                            SET status = 'paid'
+                            WHERE id = ? AND status = 'pending'
+                        ");
+                        $q->execute([$booking_id]);
+
+                        if ($q->rowCount() !== 1) {
+                            throw new RuntimeException('Status booking berubah sebelum verifikasi selesai.');
+                        }
+
+                        $pdo->commit();
+                        $_SESSION['flash_admin'] = ['tipe' => 'sukses', 'teks' => 'Pembayaran berhasil diverifikasi. Status booking berubah menjadi paid.'];
+                    } else {
+                        // Penolakan Admin bersifat final untuk booking ini:
+                        // semua percobaan pembayaran yang masih pending ditutup.
+                        // Booking dibatalkan agar User tidak dapat mengirim ulang pembayaran.
+                        $q = $pdo->prepare("
+                            UPDATE payments
+                            SET status = 'failed'
+                            WHERE booking_id = ? AND status = 'pending'
+                        ");
+                        $q->execute([$booking_id]);
+
+                        if ($q->rowCount() < 1) {
+                            throw new RuntimeException('Tidak ada pembayaran pending yang dapat ditolak.');
+                        }
+
+                        $q = $pdo->prepare("
+                            UPDATE bookings
+                            SET status = 'cancelled'
+                            WHERE id = ? AND status = 'pending'
+                        ");
+                        $q->execute([$booking_id]);
+
+                        if ($q->rowCount() !== 1) {
+                            throw new RuntimeException('Status booking berubah sebelum pembatalan selesai.');
+                        }
+
+                        $pdo->commit();
+                        $_SESSION['flash_admin'] = [
+                            'tipe' => 'sukses',
+                            'teks' => 'Pembayaran ditolak. Status pembayaran menjadi failed dan booking dibatalkan. User tidak dapat mengirim ulang pembayaran untuk booking ini.'
+                        ];
+                    }
                 }
             } catch (Throwable $e) {
                 if ($pdo->inTransaction()) {
                     $pdo->rollBack();
                 }
-                throw $e;
+                error_log('Gagal memverifikasi pembayaran: ' . $e->getMessage());
+                $_SESSION['flash_admin'] = ['tipe' => 'error', 'teks' => 'Verifikasi belum dapat diproses. Silakan muat ulang halaman dan coba kembali.'];
             }
         }
     } elseif ($aksi === 'aktifkan_mitra') {
         $user_id_input = $_POST['user_id'] ?? '';
-        $user_id = is_scalar($user_id_input) ? (int) $user_id_input : 0;
+        $user_id = filter_var($user_id_input, FILTER_VALIDATE_INT);
+        $user_id = ($user_id !== false && $user_id > 0) ? (int) $user_id : 0;
 
         if ($user_id < 1) {
             $_SESSION['flash_admin'] = ['tipe' => 'error', 'teks' => 'Data mitra tidak valid.'];
@@ -181,6 +245,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     header('Location: admin.php');
     exit;
 }
+
+// Untuk request GET, bersihkan transaksi kedaluwarsa sebelum menampilkan dashboard.
+// Pada request POST, pengecekan kedaluwarsa dilakukan di dalam handler verifikasi
+// agar keputusan Admin diproses secara konsisten dalam transaksi yang sama.
+proses_kedaluwarsa_admin($pdo);
 
 $ringkasan = $pdo->query("
     SELECT
