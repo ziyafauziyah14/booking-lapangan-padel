@@ -54,10 +54,21 @@ if ($kode_booking !== '' && !$error) {
     }
 } elseif (!$error) {
     $q = $pdo->prepare("
-        SELECT kode_booking, tanggal, total_harga, status
+        SELECT
+            bookings.kode_booking,
+            bookings.tanggal,
+            bookings.total_harga,
+            bookings.status,
+            (
+                SELECT payments.status
+                FROM payments
+                WHERE payments.booking_id = bookings.id
+                ORDER BY payments.id DESC
+                LIMIT 1
+            ) AS status_pembayaran
         FROM bookings
-        WHERE user_id = ?
-        ORDER BY created_at DESC
+        WHERE bookings.user_id = ?
+        ORDER BY bookings.created_at DESC
     ");
     $q->execute([$user['id']]);
     $riwayat = $q->fetchAll();
@@ -70,9 +81,29 @@ if ($kode_booking !== '' && !$error) {
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Invoice | Padel Booking</title>
   <link rel="stylesheet" href="assets/css/style.css">
+  <style>
+    .invoice-heading { margin-bottom: 18px; padding-bottom: 14px; border-bottom: 2px solid var(--hijau); }
+    .invoice-heading .brand-invoice { color: var(--hijau); font-size: 18px; font-weight: 700; }
+    .invoice-heading p { color: var(--abu); font-size: 13px; margin-top: 3px; }
+    .invoice-actions { display: flex; align-items: center; gap: 14px; margin-top: 18px; }
+    .invoice-actions .btn { width: auto; }
+
+    @page { size: A4; margin: 16mm; }
+    @media print {
+      body { background: #fff; color: #111827; }
+      .navbar, .no-print { display: none !important; }
+      .container { max-width: none; margin: 0; padding: 0; }
+      .card { box-shadow: none; border: 1px solid #d1d5db; border-radius: 0; margin: 0; padding: 22px; }
+      .invoice-heading { border-bottom-color: #0f766e; }
+      table { font-size: 12px; }
+      th, td { padding: 9px 10px; }
+      th { background: #f0fdfa !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+      .badge { border: 1px solid #d1d5db; }
+    }
+  </style>
 </head>
 <body>
-<div class="navbar">
+<div class="navbar no-print">
   <span class="brand">🎾 Padel Booking | Invoice</span>
   <span>Halo, <?= e($user['nama']) ?> <a href="booking.php">Booking</a> <a href="pembayaran.php">Pembayaran</a> <a href="logout.php">Logout</a></span>
 </div>
@@ -85,7 +116,11 @@ if ($kode_booking !== '' && !$error) {
     </div>
   <?php elseif ($invoice): ?>
     <div class="card">
-      <h2>Invoice Booking</h2>
+      <div class="invoice-heading">
+        <div class="brand-invoice">🎾 PADEL BOOKING</div>
+        <h2>Invoice Booking</h2>
+        <p>Rincian pemesanan lapangan padel</p>
+      </div>
       <div class="table-wrap">
         <table>
           <tbody>
@@ -119,7 +154,7 @@ if ($kode_booking !== '' && !$error) {
               <th>Status Pembayaran</th>
               <td>
                 <?php if ($invoice['status_pembayaran']): ?>
-                  <span class="badge"><?= e(ucfirst($invoice['status_pembayaran'])) ?></span>
+                  <span class="badge <?= $invoice['status_pembayaran'] === 'success' ? 'badge-paid' : ($invoice['status_pembayaran'] === 'failed' ? 'badge-cancelled' : 'badge-pending') ?>"><?= e(ucfirst($invoice['status_pembayaran'])) ?></span>
                 <?php else: ?>
                   Belum ada pembayaran
                 <?php endif; ?>
@@ -130,10 +165,13 @@ if ($kode_booking !== '' && !$error) {
           </tbody>
         </table>
       </div>
-      <p class="bawah">
+      <div class="invoice-actions no-print">
         <a href="invoice.php">Riwayat Invoice</a>
-        <button type="button" class="btn btn-kecil" onclick="window.print()">Cetak Invoice</button>
-      </p>
+        <button type="button" class="btn btn-kecil" onclick="window.print()">Cetak / Simpan PDF</button>
+        <?php if ($invoice['status_booking'] === 'pending' && $invoice['status_pembayaran'] !== 'pending'): ?>
+          <a href="pembayaran.php">Lanjut Pembayaran</a>
+        <?php endif; ?>
+      </div>
     </div>
   <?php else: ?>
     <div class="card">
@@ -145,13 +183,14 @@ if ($kode_booking !== '' && !$error) {
               <th>Kode Booking</th>
               <th>Tanggal Booking</th>
               <th>Total</th>
-              <th>Status</th>
+              <th>Status Booking</th>
+              <th>Status Pembayaran</th>
               <th>Invoice</th>
             </tr>
           </thead>
           <tbody>
             <?php if (!$riwayat): ?>
-              <tr><td colspan="5">Belum ada booking.</td></tr>
+              <tr><td colspan="6">Belum ada booking.</td></tr>
             <?php else: ?>
               <?php foreach ($riwayat as $item): ?>
                 <tr>
@@ -159,6 +198,13 @@ if ($kode_booking !== '' && !$error) {
                   <td><?= e($item['tanggal']) ?></td>
                   <td>Rp<?= e(number_format((int) $item['total_harga'], 0, ',', '.')) ?></td>
                   <td><span class="badge badge-<?= e($item['status']) ?>"><?= e(ucfirst($item['status'])) ?></span></td>
+                  <td>
+                    <?php if ($item['status_pembayaran']): ?>
+                      <span class="badge <?= $item['status_pembayaran'] === 'success' ? 'badge-paid' : ($item['status_pembayaran'] === 'failed' ? 'badge-cancelled' : 'badge-pending') ?>"><?= e(ucfirst($item['status_pembayaran'])) ?></span>
+                    <?php else: ?>
+                      -
+                    <?php endif; ?>
+                  </td>
                   <td><a href="invoice.php?kode_booking=<?= urlencode($item['kode_booking']) ?>">Lihat Invoice</a></td>
                 </tr>
               <?php endforeach; ?>
