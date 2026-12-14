@@ -16,6 +16,70 @@ if (!is_string($kode_booking)) {
 $invoice = null;
 $riwayat = [];
 
+/**
+ * Sinkronkan status booking milik user yang sudah melewati batas pembayaran.
+ * Penguncian dilakukan pada baris booking sebelum baris payment.
+ */
+function proses_kedaluwarsa_invoice(PDO $pdo, int $user_id): void
+{
+    $pdo->beginTransaction();
+
+    try {
+        $q = $pdo->prepare("
+            SELECT id
+            FROM bookings
+            WHERE user_id = ?
+              AND status = 'pending'
+              AND expired_at IS NOT NULL
+              AND expired_at <= NOW()
+            ORDER BY id
+            FOR UPDATE
+        ");
+        $q->execute([$user_id]);
+        $booking_ids = $q->fetchAll(PDO::FETCH_COLUMN);
+
+        if ($booking_ids) {
+            $placeholder = implode(',', array_fill(0, count($booking_ids), '?'));
+
+            $q = $pdo->prepare("
+                UPDATE payments
+                SET status = 'failed'
+                WHERE status = 'pending'
+                  AND booking_id IN ($placeholder)
+            ");
+            $q->execute($booking_ids);
+
+            $q = $pdo->prepare("
+                UPDATE bookings
+                SET status = 'expired'
+                WHERE status = 'pending'
+                  AND id IN ($placeholder)
+            ");
+            $q->execute($booking_ids);
+        }
+
+        $pdo->commit();
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        throw $e;
+    }
+}
+
+// Data pembayaran lama yang belum memiliki batas waktu diberi satu batas waktu awal.
+$q = $pdo->prepare("
+    UPDATE bookings
+    JOIN payments ON payments.booking_id = bookings.id
+    SET bookings.expired_at = DATE_ADD(NOW(), INTERVAL 15 MINUTE)
+    WHERE bookings.user_id = ?
+      AND bookings.status = 'pending'
+      AND bookings.expired_at IS NULL
+      AND payments.status = 'pending'
+");
+$q->execute([$user['id']]);
+proses_kedaluwarsa_invoice($pdo, (int) $user['id']);
+
 if ($kode_booking !== '' && !$error) {
     $q = $pdo->prepare("
         SELECT
