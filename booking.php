@@ -126,15 +126,28 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         VALUES (?, ?, ?, ?, ?, ?, ?, 'pending')
                     ");
 
-                    $q->execute([
-                        $kode_booking,
-                        $user['id'],
-                        $court_id,
-                        $tanggal,
-                        $jam_mulai,
-                        $jam_selesai,
-                        $total_harga
-                    ]);
+                   
+$q->execute([
+    $kode_booking,
+    $user['id'],
+    $court_id,
+    $tanggal,
+    $jam_mulai,
+    $jam_selesai,
+    $total_harga
+]);
+
+// Ambil ID booking yang baru saja dibuat.
+$booking_id = (int) $pdo->lastInsertId();
+
+// Simpan pesan sukses sementara.
+$_SESSION['flash_success'] =
+    "Booking berhasil dibuat dengan kode $kode_booking.";
+
+// Arahkan user ke halaman pembayaran.
+header('Location: pembayaran.php?booking_id=' . $booking_id);
+
+
 
                     $sukses = "Booking berhasil dibuat dengan kode $kode_booking.";
                 }
