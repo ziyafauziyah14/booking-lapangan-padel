@@ -176,7 +176,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 
-// Booking yang sudah memiliki pembayaran pending akan menampilkan countdown.
+// Booking yg suda memiliki pembayaran pending akan menampilkan countdown.
 $q = $pdo->prepare("
     SELECT
         bookings.id,
@@ -207,7 +207,7 @@ $q = $pdo->prepare("
 $q->execute([$user['id']]);
 $pembayaran_aktif = $q->fetchAll();
 
-// Booking yang belum memiliki pembayaran aktif dapat diproses.
+// Booking yg belom memiliki pembayaran aktif dpt diproses.
 $q = $pdo->prepare("
     SELECT
         id,
@@ -231,7 +231,7 @@ $q = $pdo->prepare("
 $q->execute([$user['id']]);
 $booking_belum_dibayar = $q->fetchAll();
 
-// Riwayat menampilkan status pembayaran terakhir untuk setiap booking.
+// Riwayat menampilkan status pembayaran terakhir untuk tiap booking.
 $q = $pdo->prepare("
     SELECT
         bookings.kode_booking,
