@@ -6,6 +6,7 @@ use Illuminate\Database\Eloquent\Model;
 
 class Payment extends Model
 {
+<<<<<<< HEAD
     protected $fillable = ['booking_id', 'jumlah', 'metode', 'bukti_url', 'status', 'paid_at'];
 
     protected function casts(): array
@@ -17,4 +18,7 @@ class Payment extends Model
     {
         return $this->belongsTo(Booking::class);
     }
+=======
+    protected $guarded = [];
+>>>>>>> origin/feat/booking-transaksi
 }
