@@ -6,8 +6,7 @@ use Illuminate\Database\Eloquent\Model;
 
 class Court extends Model
 {
-<<<<<<< HEAD
-    protected $fillable = ['mitra_id', 'nama', 'tipe', 'status'];
+    protected $guarded = [];
 
     public function mitra()
     {
@@ -19,7 +18,3 @@ class Court extends Model
         return $this->hasMany(Booking::class);
     }
 }
-=======
-    protected $guarded = [];
-}
->>>>>>> origin/feat/booking-transaksi
