@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\BookingController;
 use App\Http\Controllers\AuthController;
 use Illuminate\Support\Facades\Route;
 
@@ -18,7 +19,7 @@ Route::middleware('auth')->group(function () {
     Route::post('/logout', [AuthController::class, 'logout'])->name('logout');
 
     Route::middleware('role:user')->group(function () {
-        Route::view('/booking', 'user.booking')->name('user.booking');       // Orang 2
+        Route::get('/booking', [BookingController::class, 'index'])->name('user.booking'); // Orang 2
     });
 
     Route::middleware('role:admin')->group(function () {
@@ -28,4 +29,12 @@ Route::middleware('auth')->group(function () {
     Route::middleware('role:mitra')->group(function () {
         Route::view('/mitra', 'mitra.dashboard')->name('mitra.dashboard');
     });
+});
+
+// Grup Route Modul Booking (Orang 2) - Bebas akses tanpa login untuk pengujian
+Route::middleware(['auth'])->group(function () {
+    Route::get('/bookings/export-csv', [BookingController::class, 'exportCsv'])->name('bookings.exportCsv');
+    Route::post('/bookings/{booking}/pay', [BookingController::class, 'processPayment'])->name('bookings.pay');
+    Route::get('/bookings/{booking}/invoice', [BookingController::class, 'invoice'])->name('bookings.invoice');
+    Route::resource('bookings', BookingController::class);
 });
