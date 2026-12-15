@@ -21,8 +21,10 @@ Route::middleware('auth')->group(function () {
         Route::view('/booking', 'user.booking')->name('user.booking');       // Orang 2
     });
 
-    Route::middleware('role:admin')->group(function () {
-        Route::view('/admin', 'admin.dashboard')->name('admin.dashboard');   // Orang 3
+    Route::middleware('role:admin')->prefix('admin')->name('admin.')->group(function () {
+    Route::view('/', 'admin.dashboard')->name('dashboard');
+    Route::resource('courts', \App\Http\Controllers\Admin\CourtController::class)->except('show');
+    Route::resource('pricing', \App\Http\Controllers\Admin\PricingRuleController::class)->except('show');
     });
 
     Route::middleware('role:mitra')->group(function () {
