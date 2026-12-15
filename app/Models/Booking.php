@@ -8,6 +8,21 @@ class Booking extends Model
 {
     protected $guarded = [];
 
+    public function payments()
+    {
+        return $this->hasMany(Payment::class);
+    }
+
+    public function latestPayment()
+    {
+        return $this->hasOne(Payment::class)->latestOfMany();
+    }
+
+    protected function casts(): array
+    {
+        return ['expired_at' => 'datetime', 'total_harga' => 'integer'];
+    }
+
     public function court()
     {
         return $this->belongsTo(Court::class);
