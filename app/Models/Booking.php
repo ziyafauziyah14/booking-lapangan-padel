@@ -8,7 +8,6 @@ class Booking extends Model
 {
     protected $guarded = [];
 
-<<<<<<< HEAD
     public function payments()
     {
         return $this->hasMany(Payment::class);
@@ -33,9 +32,4 @@ class Booking extends Model
     {
         return $this->belongsTo(User::class);
     }
-=======
-    public function user() { return $this->belongsTo(User::class); }
-    public function court() { return $this->belongsTo(Court::class); }
-    public function payments() { return $this->hasMany(Payment::class); }
->>>>>>> origin/feat/booking-transaksi
 }
