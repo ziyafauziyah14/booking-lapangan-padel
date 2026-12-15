@@ -19,10 +19,11 @@ Route::middleware('auth')->group(function () {
 
     Route::middleware('role:user')->group(function () {
         Route::view('/booking', 'user.booking')->name('user.booking');       // Orang 2
+        require __DIR__.'/transactions-user.php';
     });
 
     Route::middleware('role:admin')->prefix('admin')->name('admin.')->group(function () {
-    Route::view('/', 'admin.dashboard')->name('dashboard');
+    require __DIR__.'/transactions-admin.php';
     Route::resource('courts', \App\Http\Controllers\Admin\CourtController::class)->except('show');
     Route::resource('pricing', \App\Http\Controllers\Admin\PricingRuleController::class)->except('show');
     });

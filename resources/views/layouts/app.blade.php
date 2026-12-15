@@ -33,7 +33,15 @@
       <span>Halo, {{ auth()->user()->name }}</span><button type="submit">Logout</button>
     </form>
   </div>
-  <div class="container">@yield('content')</div>
+  <div class="container">
+    @if(auth()->user()->role === 'user' && request()->routeIs('user.booking'))
+      <nav style="display:flex;gap:16px;flex-wrap:wrap;margin-bottom:16px">
+        <a href="{{ route('user.payment') }}">Pembayaran</a>
+        <a href="{{ route('user.invoice') }}">Invoice</a>
+      </nav>
+    @endif
+    @yield('content')
+  </div>
 @else
   @yield('content')
 @endauth
