@@ -87,20 +87,6 @@ Tabel database: `users`, `courts`, `pricing_rules`, `bookings`, `payments`.
 | Filter lapangan berdasarkan status | `CourtController@index`: `->when($request->status, ...)` dan select di view |
 | Ubah warna tema | Variabel `--hijau` di `layouts/app.blade.php` |
 
-### 2.7 Perkiraan pertanyaan
-
-| Pertanyaan | Jawaban |
-|---|---|
-| Bagaimana sistem tahu role? | Kolom `role` di `users`, disimpan di sesi saat login, dibaca `RoleMiddleware` tiap request. |
-| Mengapa tidak bisa dimanipulasi? | Dicek di server dari sesi. Register hanya menerima `user` atau `mitra`. |
-| Bagaimana password disimpan? | Hash bcrypt lewat `Hash::make()`. |
-| Fungsi `@csrf`? | Token anti permintaan palsu, tanpa token POST ditolak (419). |
-| Mengapa mitra pending tidak bisa login? | `AuthController@login` memeriksa `status === 'pending'` sebelum `Auth::attempt()`. |
-| Beda migration dan seeder? | Migration membuat struktur tabel, seeder mengisi data awal. |
-| Mengapa lapangan berbooking tidak bisa dihapus? | Menjaga riwayat transaksi dan integritas foreign key. |
-| Fungsi `$fillable`? | Daftar kolom yang boleh diisi massal (perlindungan mass assignment). |
-
----
 
 ## 3. Bagian Orang 2: Transaksi, pembayaran, laporan
 
@@ -137,17 +123,6 @@ flowchart TD
 ### 3.4 Penelusuran request
 `POST /bookings` lalu `routes/transactions-user.php` (middleware `auth` dan `role`), lalu `BookingController@store`, lalu validasi, cek bentrok, hitung harga dari `PricingRule`, lalu `Booking::create()`, lalu redirect dengan pesan sukses.
 
-### 3.5 Perkiraan pertanyaan
-
-| Pertanyaan | Jawaban |
-|---|---|
-| Bagaimana mencegah double booking? | Sebelum menyimpan, query memeriksa booking lain di lapangan dan tanggal sama yang jamnya tumpang tindih. |
-| Bagaimana harga dihitung? | Per jam, membaca `pricing_rules` sesuai tipe hari dan jam. |
-| Apa yang terjadi jika terlambat bayar? | Booking menjadi `expired` dan slot terbuka kembali. |
-| Mengapa admin memverifikasi pembayaran? | Dana dicek manual lewat kanal pembayaran sebelum status menjadi `paid`. |
-| Bagaimana user dicegah melihat data orang lain? | Query dibatasi ke `user_id` pengguna yang login. |
-
----
 
 ## 4. Bagian Orang 3: Dashboard analitik dan prediksi
 
@@ -167,17 +142,6 @@ Metode yang dirancang adalah **Single Moving Average (SMA) 3 bulan**: prediksi b
 
 > Catatan jujur: pada pemeriksaan laporan, fitur prediksi belum ditemukan di controller, rute, maupun view aplikasi. Orang 3 perlu memastikan statusnya sebelum presentasi dan menyampaikannya apa adanya.
 
-### 4.4 Perkiraan pertanyaan
-
-| Pertanyaan | Jawaban |
-|---|---|
-| Mengapa pendapatan memakai `paid_at`? | Pendapatan diakui saat uang diterima, bukan saat jadwal main. |
-| Bagaimana filter periode bekerja? | Parameter `bulan` divalidasi lalu dipakai di query agregasi (SUM, COUNT, GROUP BY) pada Model. |
-| Mengapa SMA? | Sederhana, mudah dihitung manual dan dijelaskan, cocok untuk data enam periode. |
-| Apa kelemahan SMA? | Tidak menangkap tren dan musiman, galat bisa besar jika data berfluktuasi. |
-| Apa arti MAPE? | Rata-rata persentase selisih prediksi terhadap nilai aktual. |
-
----
 
 ## 5. Alur gabungan satu transaksi
 
